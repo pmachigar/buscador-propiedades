@@ -1,0 +1,4 @@
+anthropic>=0.111.0
+beautifulsoup4>=4.15.0
+requests>=2.34.0
+lxml>=6.1.0
