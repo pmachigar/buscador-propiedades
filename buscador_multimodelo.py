@@ -11,8 +11,10 @@ Arquitectura de contexto reducido:
 import json
 import time
 from urllib.parse import urlsplit
+from typing import Callable, Optional
 from router import ModelRouter
 from scraper import scrape_argenprop, scrape_zonaprop
+from parametros import ParametrosBusqueda
 
 # ── Configuración ─────────────────────────────────────────────────────────────
 
@@ -307,6 +309,47 @@ def ejecutar_agente():
 
     print(f"\n Búsqueda completada | {router.estado()}")
     print(f"   Total recolectadas: {len(acumulado)} | Aceptadas: {len(filtradas)}")
+
+
+# ── Modo servicio (sin orquestación LLM) ─────────────────────────────────────
+
+def ejecutar_busqueda(
+    params: ParametrosBusqueda,
+    log_fn: Callable[[str], None] = print,
+) -> list:
+    """
+    Búsqueda directa sin agente LLM.
+    Raspa, deduplica, filtra y devuelve la lista ordenada por precio.
+    Usada por el servicio web (app.py).
+    """
+    acumulado: list = []
+
+    for fuente in params.fuentes:
+        for pagina in range(1, params.paginas + 1):
+            log_fn(f"Buscando {fuente.title()} página {pagina}…")
+            if fuente == "argenprop":
+                raw = scrape_argenprop(pagina, params)
+            else:
+                raw = scrape_zonaprop(pagina, params)
+
+            props    = _dedup_por_url(raw.get("propiedades", []))
+            vistas   = {_url_base(p.get("url", "")) for p in acumulado}
+            nuevas   = [p for p in props if _url_base(p.get("url", "")) not in vistas]
+            acumulado.extend(nuevas)
+            log_fn(f"  {len(nuevas)} nuevas — acumulado: {len(acumulado)}")
+
+    log_fn("Filtrando barrios excluidos…")
+    filtro    = filtrar_propiedades(acumulado)
+    filtradas = filtro["propiedades"]
+    log_fn(f"  {filtro['aceptadas']} aceptadas | {filtro['rechazadas']} rechazadas")
+
+    def _precio_ord(p):
+        try:
+            return int(p.get("precio_num", 999999))
+        except Exception:
+            return 999999
+
+    return sorted(filtradas, key=_precio_ord)
 
 
 if __name__ == "__main__":
