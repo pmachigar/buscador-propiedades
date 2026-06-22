@@ -29,9 +29,9 @@ class ModelRouter:
         self.cadena = [
             {
                 "nombre":  "groq",
-                "modelo":  "llama-3.3-70b-versatile",
+                "modelo":  "llama-3.1-8b-instant",
                 "tipo":    "groq",
-                "limite":  6000,
+                "limite":  20000,
             },
             {
                 "nombre":  "gemini",

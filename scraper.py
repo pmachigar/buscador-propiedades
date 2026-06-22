@@ -148,7 +148,6 @@ def scrape_argenprop(pagina: int = 1) -> dict:
 
 def scrape_zonaprop(pagina: int = 1) -> dict:
     """Scrape Zonaprop con navegador real."""
-    # Zonaprop usa paginación en la URL como -pagina-N
     sufijo = f"-pagina-{pagina}" if pagina > 1 else ""
     url = (
         f"https://www.zonaprop.com.ar/departamentos-venta-capital-federal"
@@ -172,71 +171,82 @@ def scrape_zonaprop(pagina: int = 1) -> dict:
 
         try:
             print(f"   🌐 Cargando Zonaprop página {pagina}...")
-            page.goto(url, wait_until="networkidle", timeout=30000)
-            time.sleep(3)
+            # domcontentloaded evita el timeout por analytics infinitos
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            time.sleep(2)
 
-            # Intentar extraer JSON embebido (Zonaprop lo usa)
-            content = page.content()
-            match = re.search(r'"listPostings"\s*:\s*(\[.*?\])\s*,\s*"', content, re.DOTALL)
-            if match:
+            cards = page.query_selector_all(
+                ".postingCardLayout-module__posting-card-layout, "
+                ".postingsList-module__card-container"
+            )
+            print(f"   📦 Cards Zonaprop: {len(cards)}")
+
+            for card in cards:
                 try:
-                    listings = json.loads(match.group(1))
-                    for item in listings:
-                        barrio  = item.get("postingLocation", {}).get("location", {}).get("name", "N/D")
-                        precio  = item.get("priceOperationTypes", [{}])[0].get("prices", [{}])[0]
-                        sup     = item.get("mainFeatures", {}).get("CFT100", {}).get("value", "N/D")
-                        titulo  = item.get("title", "Sin título")
-                        url_p   = "https://www.zonaprop.com.ar" + item.get("url", "")
+                    # Título
+                    titulo_el = card.query_selector(
+                        "[class*='posting-title'], [class*='postingTitle'], h2, h3"
+                    )
+                    titulo = titulo_el.inner_text().strip() if titulo_el else "Sin título"
 
-                        if _barrio_excluido(barrio) or _barrio_excluido(titulo):
-                            continue
+                    # Precio
+                    precio_el = card.query_selector(
+                        ".postingPrices-module__price, [class*='price-container']"
+                    )
+                    precio_raw = precio_el.inner_text().strip() if precio_el else "N/D"
 
-                        propiedades.append({
-                            "titulo":      titulo,
-                            "precio":      f"{precio.get('currency','')} {precio.get('amount','N/D')}",
-                            "precio_num":  precio.get("amount", 0),
-                            "moneda":      precio.get("currency", "USD"),
-                            "barrio":      barrio,
-                            "superficie":  f"{sup} m²" if sup != "N/D" else "N/D",
-                            "dormitorios": "3",
-                            "url":         url_p,
-                            "fuente":      "Zonaprop"
-                        })
-                except Exception:
-                    pass
+                    # Extraer número del precio
+                    nums = re.findall(r'\d+', precio_raw.replace(".", "").replace(",", ""))
+                    precio_num = int(nums[0]) if nums else 0
+                    moneda = "USD" if "USD" in precio_raw or "U$S" in precio_raw else "$"
 
-            # Fallback: cards HTML
-            if not propiedades:
-                cards = page.query_selector_all(
-                    "[data-qa='posting-card'], .posting-card, [class*='postingCard']"
-                )
-                print(f"   📦 Cards Zonaprop: {len(cards)}")
-                for card in cards:
-                    try:
-                        titulo_el = card.query_selector("[class*='title'], h2, h3")
-                        precio_el = card.query_selector("[class*='price'], [class*='Price']")
-                        barrio_el = card.query_selector("[class*='location'], [class*='Location']")
-                        link_el   = card.query_selector("a[href]")
+                    # Barrio
+                    barrio_el = card.query_selector(
+                        ".postingLocations-module__location-text, "
+                        "[class*='location-text'], [class*='location-block']"
+                    )
+                    barrio = barrio_el.inner_text().strip() if barrio_el else "N/D"
 
-                        titulo  = titulo_el.inner_text().strip() if titulo_el else "Sin título"
-                        precio  = precio_el.inner_text().strip() if precio_el else "N/D"
-                        barrio  = barrio_el.inner_text().strip() if barrio_el else "N/D"
-                        href    = link_el.get_attribute("href") if link_el else ""
-                        url_p   = "https://www.zonaprop.com.ar" + href if href.startswith("/") else href
+                    # Superficie y ambientes
+                    features = card.query_selector_all("[class*='mainFeatures'], [class*='feature']")
+                    superficie = "N/D"
+                    for f in features:
+                        texto = f.inner_text().strip()
+                        if "m²" in texto or "m2" in texto:
+                            superficie = texto
+                            break
 
-                        if _barrio_excluido(barrio) or _barrio_excluido(titulo):
-                            continue
+                    # URL
+                    link_el = card.query_selector("a[href]")
+                    href    = link_el.get_attribute("href") if link_el else ""
+                    url_p   = (
+                        "https://www.zonaprop.com.ar" + href
+                        if href and href.startswith("/")
+                        else href or ""
+                    )
 
-                        propiedades.append({
-                            "titulo":     titulo,
-                            "precio":     precio,
-                            "barrio":     barrio,
-                            "superficie": "N/D",
-                            "url":        url_p,
-                            "fuente":     "Zonaprop"
-                        })
-                    except Exception:
+                    # Filtrar barrios excluidos
+                    if _barrio_excluido(barrio) or _barrio_excluido(titulo):
                         continue
+
+                    # Filtrar por precio si es USD
+                    if moneda == "USD" and 0 < precio_num > 80000:
+                        continue
+
+                    propiedades.append({
+                        "titulo":      titulo,
+                        "precio":      precio_raw,
+                        "precio_num":  precio_num,
+                        "moneda":      moneda,
+                        "barrio":      barrio,
+                        "superficie":  superficie,
+                        "dormitorios": "3",
+                        "url":         url_p,
+                        "fuente":      "Zonaprop"
+                    })
+
+                except Exception:
+                    continue
 
         except PlaywrightTimeout:
             print(f"   ⏱️  Timeout Zonaprop página {pagina}")
