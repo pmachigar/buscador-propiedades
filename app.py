@@ -124,9 +124,14 @@ HTML = f"""<!DOCTYPE html>
   .tag {{ background: #0f172a; border: 1px solid #334155; border-radius: 4px;
           padding: 3px 8px; font-size: .75rem; color: #cbd5e1; }}
   .tag.fuente {{ border-color: #1d4ed8; color: #60a5fa; }}
-  .card-link {{ font-size: .8rem; color: #3b82f6; text-decoration: none;
-                word-break: break-all; }}
-  .card-link:hover {{ text-decoration: underline; }}
+  .card-titulo {{ font-size: .8rem; color: #94a3b8; line-height: 1.35;
+                  display: -webkit-box; -webkit-line-clamp: 2;
+                  -webkit-box-orient: vertical; overflow: hidden; }}
+  .btn-aviso {{ display: inline-block; margin-top: 4px; padding: 5px 12px;
+                background: #1e40af; color: #93c5fd; border-radius: 20px;
+                font-size: .75rem; font-weight: 600; text-decoration: none;
+                transition: background .15s; }}
+  .btn-aviso:hover {{ background: #1d4ed8; color: #bfdbfe; }}
 
   .empty {{ color: #475569; text-align: center; padding: 40px; font-size: 1rem; }}
   .error-msg {{ color: #f87171; background: #1e293b; border: 1px solid #ef4444;
@@ -244,12 +249,13 @@ function renderCard(p) {{
     <div class="card">
       <div class="card-precio">${{formatPrecio(p)}}</div>
       <div class="card-barrio">${{p.barrio || 'N/D'}}</div>
+      ${{p.titulo && p.titulo !== 'Sin título' ? `<div class="card-titulo">${{p.titulo}}</div>` : ''}}
       <div class="card-tags">
         ${{p.dormitorios && p.dormitorios !== 'N/D' ? `<span class="tag">${{p.dormitorios}} dorm.</span>` : ''}}
         ${{p.superficie  && p.superficie  !== 'N/D' ? `<span class="tag">${{p.superficie}}</span>` : ''}}
         <span class="tag fuente">${{p.fuente}}</span>
       </div>
-      ${{p.url ? `<a class="card-link" href="${{p.url}}" target="_blank" rel="noopener">${{p.titulo || p.url}}</a>` : ''}}
+      ${{p.url ? `<a class="btn-aviso" href="${{p.url}}" target="_blank" rel="noopener">Ver aviso →</a>` : ''}}
     </div>`;
 }}
 
