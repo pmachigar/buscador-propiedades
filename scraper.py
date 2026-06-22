@@ -88,18 +88,26 @@ def scrape_argenprop(pagina: int = 1) -> dict:
                     )
                     barrio = barrio_el.inner_text().strip() if barrio_el else "N/D"
 
-                    # Superficie
-                    sup_el = card.query_selector(
-                        "[class*='surface'], [class*='superficie'], [class*='m2'], "
-                        "[class*='metros']"
-                    )
-                    superficie = sup_el.inner_text().strip() if sup_el else "N/D"
+                    # Features: superficie y dormitorios desde .card__main-features li span
+                    feature_spans = card.query_selector_all(".card__main-features li span")
+                    feature_textos = [s.inner_text().strip() for s in feature_spans]
 
-                    # Dormitorios
-                    dorm_el = card.query_selector(
-                        "[class*='room'], [class*='dormitorio'], [class*='ambiente']"
-                    )
-                    dormitorios = dorm_el.inner_text().strip() if dorm_el else "N/D"
+                    superficie  = "N/D"
+                    dormitorios = -1   # -1 = desconocido
+                    for ft in feature_textos:
+                        ft_l = ft.lower()
+                        if "m²" in ft_l or "m2" in ft_l or "cubie" in ft_l or "tot." in ft_l:
+                            superficie = ft
+                        # monoambiente = 0 dorm explícitamente
+                        if "monoam" in ft_l or ("1" in ft_l and "amb" in ft_l and "baño" not in ft_l):
+                            dormitorios = 0
+                        m_dorm = re.search(r'(\d+)\s*dorm', ft_l)
+                        if m_dorm:
+                            dormitorios = int(m_dorm.group(1))
+                        if dormitorios < 0:
+                            m_amb = re.search(r'(\d+)\s*amb', ft_l)
+                            if m_amb:
+                                dormitorios = max(0, int(m_amb.group(1)) - 1)
 
                     # URL
                     link_el = card.query_selector("a[href]")
@@ -110,10 +118,23 @@ def scrape_argenprop(pagina: int = 1) -> dict:
                         else href
                     )
 
-                    # Filtros básicos
-                    if precio_num > 0 and precio_num > 80000 and moneda == "USD":
+                    # Descartar sin precio explícito
+                    if precio_num == 0:
+                        continue
+
+                    # Filtrar por precio
+                    if moneda == "USD" and precio_num > 80000:
                         continue
                     if _barrio_excluido(barrio) or _barrio_excluido(titulo):
+                        continue
+
+                    # Filtrar por dormitorios: descartar si detectado y < 3
+                    if dormitorios >= 0 and dormitorios < 3:
+                        continue
+
+                    # Filtrar por superficie mínima 80m²
+                    m_sup = re.search(r'(\d+)', superficie) if superficie != "N/D" else None
+                    if m_sup and int(m_sup.group(1)) < 80:
                         continue
 
                     propiedades.append({
@@ -123,7 +144,7 @@ def scrape_argenprop(pagina: int = 1) -> dict:
                         "moneda":      moneda,
                         "barrio":      barrio,
                         "superficie":  superficie,
-                        "dormitorios": dormitorios,
+                        "dormitorios": str(dormitorios) if dormitorios >= 0 else "N/D",
                         "url":         url_prop,
                         "fuente":      "Argenprop"
                     })
@@ -149,9 +170,11 @@ def scrape_argenprop(pagina: int = 1) -> dict:
 def scrape_zonaprop(pagina: int = 1) -> dict:
     """Scrape Zonaprop con navegador real."""
     sufijo = f"-pagina-{pagina}" if pagina > 1 else ""
+    # Nota: el filtro de dormitorios en la URL de Zonaprop no funciona de forma fiable.
+    # Usamos solo el filtro de precio en la URL y filtramos dormitorios/superficie en el cliente.
     url = (
         f"https://www.zonaprop.com.ar/departamentos-venta-capital-federal"
-        f"-3-dormitorios-menos-80000-dolar{sufijo}.html"
+        f"-menos-80000-dolares{sufijo}.html"
     )
 
     propiedades = []
@@ -176,8 +199,7 @@ def scrape_zonaprop(pagina: int = 1) -> dict:
             time.sleep(2)
 
             cards = page.query_selector_all(
-                ".postingCardLayout-module__posting-card-layout, "
-                ".postingsList-module__card-container"
+                ".postingCardLayout-module__posting-card-layout"
             )
             print(f"   📦 Cards Zonaprop: {len(cards)}")
 
@@ -207,14 +229,30 @@ def scrape_zonaprop(pagina: int = 1) -> dict:
                     )
                     barrio = barrio_el.inner_text().strip() if barrio_el else "N/D"
 
-                    # Superficie y ambientes
-                    features = card.query_selector_all("[class*='mainFeatures'], [class*='feature']")
-                    superficie = "N/D"
-                    for f in features:
-                        texto = f.inner_text().strip()
-                        if "m²" in texto or "m2" in texto:
-                            superficie = texto
-                            break
+                    # Extraer features individuales — selector exacto del DOM de Zonaprop
+                    feature_spans = card.query_selector_all(
+                        "span[class*='posting-main-features-span']"
+                    )
+                    feature_textos = [s.inner_text().strip() for s in feature_spans if s.inner_text().strip()]
+
+                    # Parsear superficie y dormitorios
+                    superficie  = "N/D"
+                    dormitorios = 0
+                    for ft in feature_textos:
+                        ft_l = ft.lower()
+                        # Superficie: "X m² tot."
+                        if "m²" in ft_l or "m2" in ft_l:
+                            superficie = ft
+                        # Dormitorios explícitos: "X dorm."
+                        m_dorm = re.search(r'(\d+)\s*dorm', ft_l)
+                        if m_dorm:
+                            dormitorios = int(m_dorm.group(1))
+                        # Ambientes como proxy: "X amb." → dormitorios = ambientes - 1
+                        # (monoambiente=1amb=0dorm, 2amb=1dorm, 4amb=3dorm)
+                        if dormitorios == 0:
+                            m_amb = re.search(r'(\d+)\s*amb', ft_l)
+                            if m_amb:
+                                dormitorios = max(0, int(m_amb.group(1)) - 1)
 
                     # URL
                     link_el = card.query_selector("a[href]")
@@ -225,12 +263,25 @@ def scrape_zonaprop(pagina: int = 1) -> dict:
                         else href or ""
                     )
 
+                    # Descartar sin precio explícito (evita resultados de lujo sin precio)
+                    if precio_num == 0:
+                        continue
+
                     # Filtrar barrios excluidos
                     if _barrio_excluido(barrio) or _barrio_excluido(titulo):
                         continue
 
-                    # Filtrar por precio si es USD
-                    if moneda == "USD" and 0 < precio_num > 80000:
+                    # Filtrar por precio
+                    if moneda == "USD" and precio_num > 80000:
+                        continue
+
+                    # Filtrar por dormitorios: descartar si se detectó < 3
+                    if dormitorios > 0 and dormitorios < 3:
+                        continue
+
+                    # Filtrar por superficie mínima 80m² (solo si se extrajo un número)
+                    m_sup = re.search(r'(\d+)', superficie) if superficie != "N/D" else None
+                    if m_sup and int(m_sup.group(1)) < 80:
                         continue
 
                     propiedades.append({
@@ -240,7 +291,7 @@ def scrape_zonaprop(pagina: int = 1) -> dict:
                         "moneda":      moneda,
                         "barrio":      barrio,
                         "superficie":  superficie,
-                        "dormitorios": "3",
+                        "dormitorios": str(dormitorios) if dormitorios > 0 else "N/D",
                         "url":         url_p,
                         "fuente":      "Zonaprop"
                     })
